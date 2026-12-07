@@ -8,6 +8,15 @@ app.use(express.json());
 
 const port = Number(process.env.PORT || 3000);
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 // API: получить данные мини-приложения
 app.get("/api/apps/:slug", (req, res) => {
   const appRecord = store.getApp(req.params.slug);
@@ -27,10 +36,11 @@ app.post("/api/apps/:slug/interact", (req, res) => {
   return res.json(updated);
 });
 
-// Страница самого Telegram Mini App
+// Страница мини-приложения по slug
 app.get("/app/:slug", (req, res) => {
-  const slug = req.params.slug;
-  res.type("html").send(`<!doctype html>
+  const slug = escapeHtml(req.params.slug);
+
+  res.type("html").send(`<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
@@ -38,101 +48,89 @@ app.get("/app/:slug", (req, res) => {
   <title>Mini App — ${slug}</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { margin: 0; padding: 16px; background: var(--bg, #f5f7fa); color: var(--text, #111827); }
-    .container { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    .card { background: var(--card, #ffffff); border-radius: 16px; padding: 16px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
-    .badge { display: inline-block; font-size: 12px; padding: 3px 8px; border-radius: 999px; background: rgba(36,129,204,0.12); color: var(--primary, #2481cc); font-weight: 600; }
-    .btn { border: none; border-radius: 12px; padding: 11px 16px; font-size: 14px; font-weight: 600; cursor: pointer; background: var(--primary, #2481cc); color: #fff; }
-    .btn:active { transform: scale(0.98); }
-    .item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid rgba(128,128,128,0.15); }
-    .item:first-child { border-top: none; padding-top: 0; }
-    .muted { opacity: 0.72; font-size: 13px; margin: 4px 0 0; }
-    .stats { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 16px; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--tg-theme-bg-color, #121212);
+      color: var(--tg-theme-text-color, #ffffff);
+    }
+    .card {
+      background: var(--tg-theme-secondary-bg-color, #1e1e1e);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    button {
+      background: var(--tg-theme-button-color, #2ea6ff);
+      color: var(--tg-theme-button-text-color, #ffffff);
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 15px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
-  <div class="container" id="root">Загрузка мини-приложения...</div>
+  <div id="root">Загрузка...</div>
   <script>
-    const tg = window.Telegram?.WebApp;
+    const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
       tg.ready();
       tg.expand();
     }
 
-    const slug = ${JSON.stringify(slug)};
+    const slug = ${JSON.stringify(req.params.slug)};
 
-    function applyTheme(theme) {
-      document.documentElement.style.setProperty("--bg", theme.bgColor);
-      document.documentElement.style.setProperty("--card", theme.cardColor);
-      document.documentElement.style.setProperty("--text", theme.textColor);
-      document.documentElement.style.setProperty("--primary", theme.primaryColor);
+    function esc(v) {
+      return String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
-    async function interact(itemId) {
+    async function triggerAction(itemId) {
       const res = await fetch("/api/apps/" + encodeURIComponent(slug) + "/interact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ itemId }),
+        body: JSON.stringify({ itemId })
       });
       if (res.ok) {
         const data = await res.json();
         render(data);
-        tg?.HapticFeedback?.impactOccurred("light");
       }
     }
 
     function render(data) {
-      const { spec, counter, selectedIds } = data;
-      applyTheme(spec.theme);
-      document.title = spec.title;
-
-      const itemsHtml = spec.items.map((item) => {
-        const chosen = selectedIds.includes(item.id);
-        return \`
-          <div class="item">
-            <div>
-              <div><strong>\${item.title}</strong> \${item.badge ? '<span class="badge">' + item.badge + '</span>' : ''}</div>
-              <p class="muted">\${item.subtitle || ""} (+\${item.pointsDelta} баллов)</p>
+      const items = Array.isArray(data.items) ? data.items : [];
+      const itemsHtml = items.length
+        ? items.map((item) => \`
+            <div class="card">
+              <div><strong>\${esc(item.title || item.name || item.id)}</strong></div>
+              \${item.subtitle ? \`<div style="opacity:0.8;margin-top:4px;">\${esc(item.subtitle)}</div>\` : ""}
+              <div style="margin-top:8px;">
+                <button onclick="triggerAction('\${esc(item.id)}')">Действие</button>
+              </div>
             </div>
-            <button class="btn" onclick="interact('\${item.id}')">\${chosen ? "Выбрано ✓" : item.actionLabel}</button>
-          </div>
-        \`;
-      }).join("");
-
-      const featuresHtml = spec.features.map((f) => "<li>" + f + "</li>").join("");
+          \`).join("")
+        : \`<div class="card"><button onclick="triggerAction()">Выполнить действие</button></div>\`;
 
       document.getElementById("root").innerHTML = \`
         <div class="card">
-          <span class="badge">Mini App • \${spec.slug}</span>
-          <h1 style="margin: 10px 0 6px; font-size: 22px;">\${spec.hero.heading}</h1>
-          <p class="muted">\${spec.hero.subheading}</p>
-          <div style="margin-top: 14px;">
-            <button class="btn" onclick="interact()">\${spec.hero.ctaText}</button>
-          </div>
+          <h2 style="margin:0 0 8px;font-size:20px;">\${esc(data.title || slug)}</h2>
+          \${data.description ? \`<p style="margin:0;opacity:0.85;">\${esc(data.description)}</p>\` : ""}
         </div>
-
-        <div class="card stats">
-          <span>Прогресс / Счётчик</span>
-          <span>\${counter}</span>
-        </div>
-
-        <div class="card">
-          <h2 style="margin: 0 0 12px; font-size: 16px;">Действия и разделы</h2>
-          \${itemsHtml}
-        </div>
-
-        <div class="card">
-          <h2 style="margin: 0 0 8px; font-size: 16px;">Возможности</h2>
-          <ul style="margin: 0; padding-left: 18px;" class="muted">\${featuresHtml}</ul>
-        </div>
+        <div>\${itemsHtml}</div>
       \`;
     }
 
     async function load() {
       const res = await fetch("/api/apps/" + encodeURIComponent(slug));
       if (!res.ok) {
-        document.getElementById("root").innerHTML = '<div class="card">Мини-приложение не найдено. Создайте его через бота.</div>';
+        document.getElementById("root").innerHTML =
+          '<div class="card">Приложение не найдено.</div>';
         return;
       }
       const data = await res.json();
@@ -145,8 +143,10 @@ app.get("/app/:slug", (req, res) => {
 </html>`);
 });
 
-app.listen(port, () => {
-  console.log(\`Server listening on http://localhost:\${port}\`);
+app.listen(port, "0.0.0.0", () => {
+  console.log(`Server listening on 0.0.0.0:${port}`);
 });
 
-startBot();
+startBot().catch((err) => {
+  console.error("Bot startup error:", err);
+});
