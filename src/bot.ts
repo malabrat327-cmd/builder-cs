@@ -1,80 +1,86 @@
-import { Bot, InlineKeyboard } from "grammy";
-import { generateMiniAppSpec } from "./generator.js";
+import { Bot, InlineKeyboard, Keyboard } from "grammy";
 import { store } from "./store.js";
 
+const token = process.env.BOT_TOKEN;
+const builderUrl = (process.env.PUBLIC_URL || "https://builder-cs.onrender.com").replace(/\/+$/, "");
+
+let bot: Bot | null = null;
+let started = false;
+
+function getInlineLauncher() {
+  return new InlineKeyboard().webApp("Запустить конструктор", builderUrl);
+}
+
+function getReplyLauncher() {
+  return new Keyboard()
+    .webApp("Запустить конструктор", builderUrl)
+    .row()
+    .text("/myapps")
+    .resized();
+}
+
 export function startBot() {
-  const token = process.env.BOT_TOKEN;
   if (!token) {
-    console.warn("BOT_TOKEN не задан: бот не запущен, но веб-сервер работает.");
+    console.warn("BOT_TOKEN is not set; Telegram bot skipped.");
     return;
   }
 
-  const publicUrl = (process.env.PUBLIC_URL || "http://localhost:3000").replace(/\/+$/, "");
-  const bot = new Bot(token);
+  if (started && bot) {
+    return;
+  }
+
+  started = true;
+  bot = new Bot(token);
 
   bot.command("start", async (ctx) => {
     await ctx.reply(
-      "Привет! Я помогу собрать Telegram Mini App по текстовому описанию.\n\n" +
-        "• Просто напиши, какое приложение хочешь (например: *«Трекер привычек с зелёной темой»* или *«Витрина кофейни»*).\n" +
-        "• Следующим сообщением можно попросить внести правки в текущее приложение.\n" +
-        "• Команда `/new` — сбросить активный проект и создать новое приложение."
+      "Нажмите «Запустить конструктор», чтобы открыть приложение прямо в Telegram.",
+      { reply_markup: getInlineLauncher() }
     );
   });
 
-  bot.command("new", async (ctx) => {
-    const userId = ctx.from?.id;
-    if (!userId) return;
+  bot.command("myapps", async (ctx) => {
+    const s = store as unknown as Record<string, unknown>;
+    let apps: Array<Record<string, unknown>> = [];
 
-    store.resetActiveApp(userId);
-    await ctx.reply("Активный проект сброшен. Следующее сообщение создаст **новое** мини-приложение.", {
-      parse_mode: "Markdown",
+    if (typeof s.listApps === "function") {
+      apps = ((s.listApps as () => unknown[])() || []) as Array<Record<string, unknown>>;
+    } else if (typeof s.getAllApps === "function") {
+      apps = ((s.getAllApps as () => unknown[])() || []) as Array<Record<string, unknown>>;
+    }
+
+    if (!apps.length) {
+      await ctx.reply("Созданных приложений пока нет.", {
+        reply_markup: getInlineLauncher(),
+      });
+      return;
+    }
+
+    const lines = apps.slice(0, 20).map((item, idx) => {
+      const title = String(item.title || item.slug || `App ${idx + 1}`);
+      const kind = String(item.kind || "app");
+      const slug = encodeURIComponent(String(item.slug || ""));
+      return `${idx + 1}. ${title} [${kind}] — ${builderUrl}/app/${slug}`;
+    });
+
+    await ctx.reply(`Ваши приложения:\n\n${lines.join("\n")}`, {
+      reply_markup: getInlineLauncher(),
     });
   });
 
-  bot.on("message:text", async (ctx) => {
-    const userId = ctx.from?.id;
-    if (!userId) return;
-
-    const prompt = ctx.message.text.trim();
-    if (!prompt) return;
-
-    const statusMsg = await ctx.reply("Собираю мини-приложение...");
-
-    const activeApp = store.getActiveAppForUser(userId);
-    const baseSpec = activeApp?.spec;
-
-    const spec = await generateMiniAppSpec(prompt, baseSpec);
-    const record = store.createOrUpdateApp(
-      userId,
-      prompt,
-      spec,
-      activeApp?.slug
-    );
-
-    const appUrl = `${publicUrl}/app/${record.slug}`;
-    const isHttps = appUrl.startsWith("https://");
-
-    const keyboard = new InlineKeyboard();
-    if (isHttps) {
-      keyboard.webApp("Открыть Mini App", appUrl);
-    } else {
-      keyboard.url("Открыть в браузере", appUrl);
-    }
-
-    await ctx.api.editMessageText(
-      ctx.chat.id,
-      statusMsg.message_id,
-      `Готово: *${record.spec.title}*\n` +
-        `ID: \`${record.slug}\`\n` +
-        `Ссылка: ${appUrl}\n\n` +
-        `Напишите следующее сообщение, чтобы изменить тему, текст или описание.`,
-      {
-        parse_mode: "Markdown",
-        reply_markup: keyboard,
-      }
-    );
+  bot.on("message", async (ctx) => {
+    await ctx.reply("Нажмите «Запустить конструктор», чтобы открыть приложение в Telegram.", {
+      reply_markup: getReplyLauncher(),
+    });
   });
 
-  bot.start();
-  console.log("Telegram bot started.");
+  bot.catch((err) => {
+    console.error("Grammy bot error:", err.error || err);
+  });
+
+  bot.start({
+    onStart: () => {
+      console.log("Telegram bot started.");
+    },
+  });
 }
