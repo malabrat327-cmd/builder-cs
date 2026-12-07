@@ -147,6 +147,8 @@ app.listen(port, "0.0.0.0", () => {
   console.log(`Server listening on 0.0.0.0:${port}`);
 });
 
-startBot().catch((err) => {
-  console.error("Bot startup error:", err);
-});
+Promise.resolve()
+  .then(() => startBot())
+  .catch((err) => {
+    console.error("Bot startup error:", err);
+  });
