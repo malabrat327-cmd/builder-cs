@@ -17,24 +17,18 @@ export function startBot() {
       "Привет! Я помогу собрать Telegram Mini App по текстовому описанию.\n\n" +
         "• Просто напиши, какое приложение хочешь (например: *«Трекер привычек с зелёной темой»* или *«Витрина кофейни»*).\n" +
         "• Следующим сообщением можно попросить внести правки в текущее приложение.\n" +
-        "• Команда `/new` — начать новое приложение с нуля."
+        "• Команда `/new` — сбросить активный проект и создать новое приложение."
     );
   });
 
   bot.command("new", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
-    store.createOrUpdateApp(userId, "", {
-      slug: "",
-      title: "",
-      description: "",
-      theme: { primaryColor: "#2481cc", bgColor: "#f5f7fa", cardColor: "#ffffff", textColor: "#111827" },
-      hero: { heading: "", subheading: "", ctaText: "Начать" },
-      features: [],
-      items: [],
+
+    store.resetActiveApp(userId);
+    await ctx.reply("Активный проект сброшен. Следующее сообщение создаст **новое** мини-приложение.", {
+      parse_mode: "Markdown",
     });
-    // Сбрасываем активный проект пользователя через отдельный вызов
-    await ctx.reply("Ок! Следующее сообщение создаст **новое** мини-приложение.");
   });
 
   bot.on("message:text", async (ctx) => {
@@ -47,15 +41,14 @@ export function startBot() {
     const statusMsg = await ctx.reply("Собираю мини-приложение...");
 
     const activeApp = store.getActiveAppForUser(userId);
-    const isFreshReset = activeApp && !activeApp.spec.title;
-    const baseSpec = isFreshReset ? undefined : activeApp?.spec;
+    const baseSpec = activeApp?.spec;
 
     const spec = await generateMiniAppSpec(prompt, baseSpec);
     const record = store.createOrUpdateApp(
       userId,
       prompt,
       spec,
-      baseSpec ? activeApp.slug : undefined
+      activeApp?.slug
     );
 
     const appUrl = `${publicUrl}/app/${record.slug}`;
